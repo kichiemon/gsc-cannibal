@@ -9,17 +9,19 @@ Find **keyword cannibalization** in Google Search Console data — pages that fi
 - **One job, no SaaS, no dependencies.** Pure Python stdlib.
 - **Works on an export or the API.** Feed it a query+page CSV/TSV/JSON, or let it pull `dimensions=[query,page]` straight from the Search Console API.
 - **Fixes anchor inflation.** Search Console reports `page#anchor` as separate pages. That alone makes a single article look like 10 cannibalizing pages — gsc-cannibal merges fragments by default.
-- **Ranks by wasted impressions**, not raw impressions, so the top of the list is where the traffic actually leaks.
+- **Ranks by recoverable clicks (`+CLK`)** — wasted impressions × the query's CTR — so the top of the list is where traffic actually leaks, and a 1-click/2-impression fluke cannot inflate a finding.
 
 ```
-  #   SCORE    IMPR  KIND            QUERY                    WINNER / SHADOWS
-  1     520    1520  close-rank      best espresso machine    /best-espresso-machine/  pos 4.2 (21 clk, 66%)
+  #   +CLK  WASTED  KIND            QUERY                    WINNER / SHADOWS
+  1   10.3     520  close-rank      best espresso machine    /best-espresso-machine/  pos 4.2 (21 clk, 66%)
                                                               └ /espresso-guide/  pos 6.1 (9 clk, 34%)
-  2      90     390  weak-shadow     cold brew ratio          /cold-brew-ratio/  pos 5.0 (12 clk, 77%)
-                                                              └ /coffee-basics/  pos 18.4 (1 clk, 23%)
-  3      35      75  duplicate-url   french press cleaning    /french-press-clean/  pos 8.0 (5 clk, 53%)
+  2    4.2      35  duplicate-url   french press cleaning    /french-press-clean/  pos 8.0 (5 clk, 53%)
                                                               └ /french-press-clean-2/  pos 9.5 (4 clk, 47%)
+  3    3.0      90  weak-shadow     cold brew ratio          /cold-brew-ratio/  pos 5.0 (12 clk, 77%)
+                                                              └ /coffee-basics/  pos 18.4 (1 clk, 23%)
 ```
+
+**`+CLK`** = clicks you could recover if the shadow pages stopped taking impressions (wasted impressions × the query's CTR). **`WASTED`** = impressions spent on non-winning pages.
 
 ## Install
 
@@ -71,8 +73,8 @@ Group by query → per page, sum impressions/clicks (impression-weighted positio
 2. at least two pages have ≥ `--min-page-impressions` (default 1) and rank within `--max-position` (default 100),
 3. the runner-up holds ≥ `--min-share` of the query's impressions (default 0.05) and its clicks/impressions are real next to the winner.
 
-- **winner** = page with most clicks, then most impressions, then best position.
-- **score** = `total_impressions − winner_impressions`, i.e. impressions spent on pages that did not win the query. Sort key.
+- **winner** = page with most impressions, then most clicks, then best position.
+- **score** = `wasted_impressions × query CTR` = `+CLK`, the clicks recoverable if the shadow pages stopped taking impressions. Sort key.
 - **kind** tells you what to do:
 
 | kind | trigger | fix |
@@ -82,6 +84,37 @@ Group by query → per page, sum impressions/clicks (impression-weighted positio
 | `weak-shadow` | runner-up sits well behind the winner | link it to the winner as a supporting page, or consolidate + 301 |
 
 Each kind ships with a one-line **Fix** in `--expand` and in the markdown/JSON output.
+
+## Work list: one fix per page pair
+
+The same two URLs often cannibalise on a dozen queries (and the "winner" flips between them). `--pairs` collapses findings into **page pairs** — one work item each, ranked by summed `+CLK`:
+
+```bash
+gsc-cannibal export.csv --pairs
+```
+
+```
+23 page pairs are cannibalising
+
+  #   +CLK  WASTED    Q  KIND            PAIR
+  1    6.7     359    2  duplicate-url   /jre-bank-4waribiki-ken-charge/  ⇄  /jre-bank-4waribiki-ken/
+       queries: 累計5,000円以上のチャージによる口座引落, ⓐ累計5,000円以上のチャージによる口座引落
+       fix: URLs look like near duplicates. Keep one, 301/canonical the other, and rewrite the duplicate's title to target a different query.
+```
+
+## Track fixes over time
+
+Save a JSON run as a baseline and compare the next one against it:
+
+```bash
+gsc-cannibal export-today.csv --json > cannibal-2026-12-01.json
+# a month later
+gsc-cannibal export-next.csv --json --compare cannibal-2026-12-01.json > cannibal-2027-01-01.json
+gsc-cannibal export-next.csv --compare cannibal-2026-12-01.json        # marks * new, lists resolved
+gsc-cannibal export-next.csv --compare cannibal-2026-12-01.json --fail-on-new   # exit 3 if anything is new
+```
+
+A finding's identity is `(query, sorted page pair)`, so a winner swap between runs is not reported as a new problem. `--fail-on-new` makes it usable as a CI/cron gate.
 
 ## Options
 
@@ -95,6 +128,9 @@ Each kind ships with a one-line **Fix** in `--expand` and in the markdown/JSON o
 | `--keep-fragments` | off | keep `#anchor` rows separate instead of merging |
 | `--strip-params` | off | drop `?query` strings from page URLs |
 | `--limit` | 20 | findings to show |
+| `--pairs` | off | collapse findings into page pairs (one work item per pair) |
+| `--compare BASELINE.json` | — | compare against a previous `--json` run: mark new, list resolved |
+| `--fail-on-new` | off | with `--compare`: exit 3 when new cannibalization appears |
 | `--expand` | off | list every page per finding plus the suggested fix |
 | `--md` / `--json` / `--csv` | off | output format instead of the terminal table |
 | `--site`, `--days`, `--token-file`, `--access-token` | — | pull live from the Search Console API |
@@ -116,7 +152,9 @@ gsc-cannibal export.csv --min-impressions 20 --md > report.md
 ```
 
 - GSC は `ページ#アンカー` を別ページとして返すので、**デフォルトでフラグメントを統合**します（`--keep-fragments` で分けたままも可）。
-- 出力の `score` は「勝ちページ以外に使われた表示回数」。上から潰すと効果が大きい順に並びます。
+- 出力の `+CLK` は「勝ちページ以外に使われた表示回数 × クエリCTR」＝取り戻せるクリック数の目安。上から潰すと効果が大きい順に並びます。
+- `--pairs` で **ページペア単位の作業リスト**（同じ2ページが何クエリでも1件に集約）。
+- `--compare 前回.json` で前回との差分（新規/解消）を表示。`--fail-on-new` で新規発生時に exit 3。
 - `--md` でレポート、`--json` で機械可読、`--csv` で shadow ページ1行1件。
 
 ## Development

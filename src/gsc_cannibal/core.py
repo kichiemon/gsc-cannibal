@@ -52,6 +52,30 @@ class Finding:
     score: float
     kind: str
     suggestion: str
+    potential_clicks: float = 0.0
+
+
+@dataclass
+class PairCluster:
+    """One page pair that cannibalises across several queries."""
+
+    pages: Tuple[str, str]
+    queries: List[str]
+    total_wasted: int
+    potential_clicks: float
+    kind: str
+    suggestion: str
+    findings: List[Finding]
+
+
+def finding_key(f: Finding) -> Tuple[str, Tuple[str, str]]:
+    """Stable identity of a finding: the query plus its primary page pair.
+
+    Insensitive to which page currently wins, so a swap between runs is not
+    reported as a brand new problem.
+    """
+    pair = tuple(sorted((f.winner.page, f.shadows[0].page)))
+    return f.query, pair  # type: ignore[return-value]
 
 
 # --------------------------------------------------------------------------
@@ -409,7 +433,7 @@ def find_cannibals(
         ]
         if len(eligible) < 2:
             continue
-        winner = max(eligible, key=lambda p: (p.clicks, p.impressions, -p.position))
+        winner = max(eligible, key=lambda p: (p.impressions, p.clicks, -p.position))
         shadows = [
             p for p in eligible
             if p is not winner and p.impressions / total_impr >= min_share
@@ -419,6 +443,11 @@ def find_cannibals(
             continue
         wasted = total_impr - winner.impressions
         kind, suggestion = classify(winner, shadows)
+        # what those wasted impressions would be worth at the query's observed
+        # CTR: a click-denominated score ranks by traffic you can recover.
+        # Query-level CTR (not one page's) so 1 click / 2 impressions cannot
+        # inflate a finding.
+        ctr = (total_clicks / total_impr) if total_impr else 0.0
         findings.append(
             Finding(
                 query=query,
@@ -428,12 +457,43 @@ def find_cannibals(
                 winner=winner,
                 shadows=shadows,
                 wasted_impressions=wasted,
-                score=float(wasted),
+                score=round(wasted * ctr, 2),
                 kind=kind,
                 suggestion=suggestion,
+                potential_clicks=round(wasted * ctr, 2),
             )
         )
     findings.sort(
-        key=lambda f: (-f.score, -f.total_impressions, f.query)
+        key=lambda f: (-f.potential_clicks, -f.wasted_impressions, f.query)
     )
     return findings
+
+
+def cluster_by_pair(findings: Sequence[Finding]) -> List[PairCluster]:
+    """Collapse findings that share the same page pair into one fix target.
+
+    One page pair can cannibalise on 15 queries; acting on it is a single job,
+    so the pair view sums the damage and lists the queries.
+    """
+    buckets: Dict[Tuple[str, str], List[Finding]] = {}
+    for f in findings:
+        key = tuple(sorted((f.winner.page, f.shadows[0].page)))
+        buckets.setdefault(key, []).append(f)  # type: ignore[arg-type]
+    clusters: List[PairCluster] = []
+    for pages, fs in buckets.items():
+        fs.sort(key=lambda f: (-f.potential_clicks, -f.wasted_impressions))
+        kinds = [f.kind for f in fs]
+        kind = max(("duplicate-url", "close-rank", "weak-shadow"), key=kinds.count)
+        clusters.append(
+            PairCluster(
+                pages=pages,  # type: ignore[arg-type]
+                queries=[f.query for f in fs],
+                total_wasted=sum(f.wasted_impressions for f in fs),
+                potential_clicks=round(sum(f.potential_clicks for f in fs), 2),
+                kind=kind,
+                suggestion=fs[0].suggestion,
+                findings=fs,
+            )
+        )
+    clusters.sort(key=lambda c: (-c.potential_clicks, -c.total_wasted, c.pages))
+    return clusters
