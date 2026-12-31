@@ -65,6 +65,57 @@ GSC_ACCESS_TOKEN=$(gcloud auth print-access-token) \
 
 Pulls `dimensions=["query","page"]` with `dataState=all` and paginates through all rows. The window ends 3 days back because Google finalises data with a lag.
 
+## Measured on real Search Console data
+
+Run against three live properties (90 days, `dimensions=[query,page]`, `dataState=all`):
+
+| property | query/page rows | queries | findings | page pairs |
+| :--- | ---: | ---: | ---: | ---: |
+| codesnavi.com | 4,718 | 3,540 | 54 | 23 |
+| hawaii-pocket.com | 2,386 | 2,180 | 39 | 24 |
+| pqc.observer | 7 | 7 | 0 | 0 |
+
+What this showed, and what it changed in the tool:
+
+- **54 findings were only 23 real problems.** One pair of URLs was eating 15
+  different queries; another pair 8. That's why `--pairs` exists — findings are
+  the evidence, pairs are the to-do list.
+- **Search Console reports `page#anchor` as separate pages.** Before fragment
+  merging, a single article showed up as 10 competing pages. Fragments are now
+  merged by default.
+- **Ranking by page CTR was wrong.** A page with 1 click and 2 impressions has
+  a 50% CTR and beat real problems. The score is now
+  `wasted impressions × the query's CTR` (`+CLK`).
+- **Picking the winner by clicks was wrong too.** It flipped on a single
+  click. The winner is the page with the most impressions.
+
+On a 90-day window the recoverable clicks (`+CLK` summed over all findings) were
+small — 13.6 clicks on codesnavi, 3.5 on hawaii-pocket. That number only counts
+impressions being reallocated between the pages that already exist; it does
+**not** count the ranking gain from consolidating two partial pages into one
+strong one, which is the larger effect and is not measurable from a single
+export. Treat `+CLK` as a prioritisation key, not a forecast.
+
+## How it compares
+
+Closest neighbours, as of Dec 2026 (descriptions from their own READMEs):
+
+| | gsc-cannibal | [gsc-cannibalization-finder](https://github.com/LucasFerrazSEO/gsc-cannibalization-finder) | [gsc-hub](https://github.com/izzipizzy/gsc-hub) | [queryloom](https://github.com/publicusdijital-ai/queryloom) |
+| :--- | :--- | :--- | :--- | :--- |
+| form | CLI | CLI | self-hosted dashboard | GSC mining toolkit |
+| dependencies | none (stdlib) | none | needs a server/db | not stated |
+| query+page export input | yes | yes | via GSC connection | via GSC connection |
+| pulls from GSC API directly | yes | not stated | yes | yes |
+| merges `page#anchor` by default | **yes** | not stated | not stated | not stated |
+| ranks by recoverable clicks (`+CLK`) | **yes** | severity label | not stated | not stated |
+| one-line fix per finding | **yes** | not stated | not stated | not stated |
+| collapses to page pairs | yes | yes | not stated | not stated |
+| baseline diff (`--compare`) / CI gate | **yes** | `--strict` exit 1 | not stated | not stated |
+| report language | English | Brazilian Portuguese | English | English |
+
+So: the dedicated CLIs overlap on detection; the differences are
+fragment merging, click-based scoring, and the fix/diff workflow.
+
 ## How it decides
 
 Group by query → per page, sum impressions/clicks (impression-weighted position) → a query is a finding when:
