@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gsc-cannibal"
+version = "0.1.0"
+description = "Find keyword cannibalization in Google Search Console data (stdlib only, no API keys needed for CSV exports)."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "kichiemon" }]
+keywords = ["seo", "google-search-console", "cannibalization", "cli", "search-analytics"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Internet :: WWW/HTTP :: Indexing/Search",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+gsc-cannibal = "gsc_cannibal.cli:main"
+cannibalyze = "gsc_cannibal.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/kichiemon/gsc-cannibal"
+Repository = "https://github.com/kichiemon/gsc-cannibal"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
