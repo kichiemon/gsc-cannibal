@@ -1,5 +1,9 @@
 # gsc-cannibal
 
+[![CI](https://github.com/kichiemon/gsc-cannibal/actions/workflows/ci.yml/badge.svg)](https://github.com/kichiemon/gsc-cannibal/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.9%2B-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
 Find **keyword cannibalization** in Google Search Console data — pages that fight each other for the same query — and get a concrete fix per finding.
 
 - **One job, no SaaS, no dependencies.** Pure Python stdlib.
